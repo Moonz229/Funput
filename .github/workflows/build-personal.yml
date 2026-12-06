@@ -1,0 +1,43 @@
+name: Build Funput (ban rieng)
+
+# Build Funput.exe cho Windows tu dung ma nguon trong repo nay, tren may Windows
+# cua GitHub. Bam "Run workflow" trong tab Actions; khi xong, tai file trong muc
+# Artifacts. Log tung buoc deu xem duoc cong khai.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_HTTP_MULTIPLEXING: "false"
+  CARGO_NET_RETRY: "5"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test
+        working-directory: platforms/windows
+        run: cargo test --locked --release
+
+      - name: Build Funput.exe
+        working-directory: platforms/windows
+        run: cargo build --locked --release
+
+      - name: Stage artifact
+        run: |
+          OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"
+          cp platforms/windows/target/release/funput.exe "$OUT/Funput.exe"
+          sha256sum "$OUT/Funput.exe" | awk '{print $1}' | tee "$OUT/Funput.exe.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Funput-windows
+          path: ${{ runner.temp }}/out/*

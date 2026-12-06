@@ -32,6 +32,8 @@ pub(super) unsafe extern "system" fn keyboard_proc(
     if code == HC_ACTION as i32 {
         // SAFETY: HC_ACTION supplies a valid KBDLLHOOKSTRUCT for this callback.
         let kbd = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+        // Proof of life for the watchdog, before anything can return early.
+        super::watchdog::note_alive(kbd.time);
         // Skip the events we ourselves synthesized via SendInput (no re-entrancy).
         if kbd.dwExtraInfo == shell::INJECT_TAG {
             // SAFETY: Forward the original callback arguments unchanged.

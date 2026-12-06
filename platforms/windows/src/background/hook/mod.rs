@@ -20,16 +20,14 @@ mod mouse;
 mod settings_watch;
 mod thread_message;
 mod toggle;
+mod watchdog;
 
 use std::sync::atomic::AtomicBool;
 
-use windows::Win32::Foundation::HINSTANCE;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::SetWinEventHook;
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, EVENT_SYSTEM_FOREGROUND, MSG, PM_REMOVE, PeekMessageW, PostQuitMessage,
-    SetWindowsHookExW, TranslateMessage, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT,
-    WM_QUIT,
+    TranslateMessage, WINEVENT_OUTOFCONTEXT, WM_QUIT,
 };
 
 use crate::background::instance::{self, WaitKind};
@@ -47,32 +45,12 @@ static FOREGROUND_IS_FUNPUT: AtomicBool = AtomicBool::new(false);
 /// pump until the tray's Quit command posts `WM_QUIT`.
 pub fn run() {
     unsafe {
-        let hmod = GetModuleHandleW(None).unwrap_or_default();
-        let hook = SetWindowsHookExW(
-            WH_KEYBOARD_LL,
-            Some(keyboard::keyboard_proc),
-            Some(HINSTANCE(hmod.0)),
-            0,
-        );
-        if hook.is_err() {
-            eprintln!("Funput: failed to install keyboard hook: {hook:?}");
-            return;
-        }
-
-        // Also watch the mouse: a click repositions the caret, which the keyboard
-        // hook can't see, so composition must be flushed (mirrors the Enter/arrow
-        // `KeyKind::Flush` path) — otherwise the next keystroke diffs against a stale
-        // word at the new caret and corrupts neighbouring text. Delivered to this
-        // thread's message pump, so it shares the engine via `shell` like the others.
-        let mouse_hook = SetWindowsHookExW(
-            WH_MOUSE_LL,
-            Some(mouse::mouse_proc),
-            Some(HINSTANCE(hmod.0)),
-            0,
-        );
-        if mouse_hook.is_err() {
-            // Non-fatal: typing still works, only mouse-click flush is unavailable.
-            eprintln!("Funput: failed to install mouse hook: {mouse_hook:?}");
+        // Both low-level hooks, plus the timer that puts them back whenever Windows
+        // drops them (see [`watchdog`]). A failed first install no longer ends the
+        // process: at sign-in the system can be too busy to take the hook, and the
+        // watchdog retries every couple of seconds until it does.
+        if !watchdog::start() {
+            eprintln!("Funput: keyboard hook not installed yet; the watchdog will retry");
         }
         // Also watch foreground changes for per-app VI/EN auto-switch. An OUT_OF_CONTEXT
         // WinEvent hook is delivered to this thread's message queue (same pump below),
@@ -113,6 +91,7 @@ pub fn run() {
                 WaitKind::Message => {
                     while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                         if msg.message == WM_QUIT {
+                            watchdog::stop();
                             return;
                         }
                         if thread_message::handle(&msg) {
@@ -123,7 +102,10 @@ pub fn run() {
                         tray::drain_events();
                     }
                 }
-                WaitKind::Failed => return,
+                WaitKind::Failed => {
+                    watchdog::stop();
+                    return;
+                }
             }
         }
     }

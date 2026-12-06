@@ -6,7 +6,7 @@
 
 use windows::Win32::UI::WindowsAndMessaging::{MSG, WM_TIMER};
 
-use super::{settings_watch, toggle};
+use super::{settings_watch, toggle, watchdog};
 use crate::background::tray;
 
 /// Handle `msg` if it is one of ours; `false` leaves it for `DispatchMessageW`.
@@ -19,8 +19,11 @@ pub(super) fn handle(msg: &MSG) -> bool {
         toggle::WM_TOGGLED => toggle::run_pending(),
         // The taskbar's scale may have changed, so the tray glyph's size too.
         tray::WM_RESCALE => tray::rescale(),
-        // A thread timer. `deliver` turns down any that is not the settings watch's.
-        WM_TIMER => return settings_watch::deliver(msg.wParam.0),
+        // A thread timer: the settings watch's or the hook watchdog's.
+        WM_TIMER => {
+            let id = msg.wParam.0;
+            return settings_watch::deliver(id) || watchdog::deliver(id);
+        }
         _ => return false,
     }
     true

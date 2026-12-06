@@ -4,7 +4,8 @@
 use funput_desktop::Caret;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, HC_ACTION, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_RBUTTONDOWN,
+    CallNextHookEx, HC_ACTION, MSLLHOOKSTRUCT, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE,
+    WM_RBUTTONDOWN,
 };
 
 use crate::background::hotkey;
@@ -20,6 +21,10 @@ pub(super) unsafe extern "system" fn mouse_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     if code == HC_ACTION as i32 {
+        // SAFETY: HC_ACTION supplies a valid MSLLHOOKSTRUCT for this callback.
+        let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
+        // Proof of life for the watchdog.
+        super::watchdog::note_alive(info.time);
         let msg = wparam.0 as u32;
         if is_caret_moving_click(msg) {
             shell::caret_moved(Caret::Unknown);
